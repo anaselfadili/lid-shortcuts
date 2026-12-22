@@ -76,38 +76,40 @@ struct PanelView: View {
 }
 
 /// The laptop from the side: the live lid, and the range that triggers the actions.
+/// Made of plain shapes, not a Canvas: Canvas needs Metal, which crashes on Macs without a full graphics driver (virtual machines).
 struct LidDrawing: View {
     let angle: Int?
     let trigger: Int
     let active: Bool
 
     var body: some View {
-        Canvas { g, size in
+        GeometryReader { area in
+            let size = area.size
             let hinge = CGPoint(x: size.width * 0.60, y: size.height - 14), length = min(size.height - 26, size.width * 0.5)
-            func point(_ degrees: Int, _ r: CGFloat) -> CGPoint {
+            let point = { (degrees: Int) -> CGPoint in
                 let a = Double(degrees) * .pi / 180
-                return CGPoint(x: hinge.x - r * cos(a), y: hinge.y - r * sin(a))
+                return CGPoint(x: hinge.x - length * cos(a), y: hinge.y - length * sin(a))
             }
-            var zone = Path()
-            zone.move(to: hinge)
-            for d in stride(from: LidLogic.shutAngle, through: trigger, by: 1) { zone.addLine(to: point(d, length)) }
-            zone.closeSubpath()
-            g.fill(zone, with: .color(.accentColor.opacity(active ? 0.32 : 0.16)))
-            var edge = Path()
-            edge.move(to: hinge); edge.addLine(to: point(trigger, length))
-            g.stroke(edge, with: .color(.accentColor), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-
-            var base = Path()
-            base.move(to: hinge); base.addLine(to: CGPoint(x: hinge.x - length, y: hinge.y))
-            g.stroke(base, with: .color(.primary), style: StrokeStyle(lineWidth: 7, lineCap: .round))
-            guard let angle else { return }
-            var lid = Path()
-            lid.move(to: hinge); lid.addLine(to: point(angle, length))
-            g.stroke(lid, with: .color(active ? .accentColor : .primary), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-            g.draw(Text("\(angle)°").font(.system(size: 22, weight: .semibold)).monospacedDigit(),
-                   at: CGPoint(x: size.width - 4, y: hinge.y - 6), anchor: .bottomTrailing)
+            ZStack {
+                Path { p in
+                    p.move(to: hinge)
+                    for d in stride(from: LidLogic.shutAngle, through: trigger, by: 1) { p.addLine(to: point(d)) }
+                    p.closeSubpath()
+                }
+                .fill(Color.accentColor.opacity(active ? 0.32 : 0.16))
+                line(hinge, point(trigger)).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                line(hinge, point(0)).stroke(Color.primary, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                if let angle {
+                    line(hinge, point(angle)).stroke(active ? Color.accentColor : .primary, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    Text("\(angle)°").font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                        .padding(.trailing, 4).padding(.bottom, size.height - hinge.y + 6)
+                        .frame(width: size.width, height: size.height, alignment: .bottomTrailing)
+                }
+            }
         }
         .accessibilityElement()
         .accessibilityLabel(angle.map { "Lid at \($0) degrees, trigger at \(trigger) degrees" } ?? "Lid angle unknown")
     }
+
+    private func line(_ from: CGPoint, _ to: CGPoint) -> Path { Path { $0.move(to: from); $0.addLine(to: to) } }
 }
