@@ -43,6 +43,7 @@ jobs:
           name: app
       - name: Open the app and check it stays open
         run: |
+          exec > >(tee steps.txt) 2>&1; set -x
           sw_vers; uname -m
           shasum -a 256 -c Lid-Shortcuts.zip.sha256
           ditto -x -k Lid-Shortcuts.zip .
@@ -54,23 +55,27 @@ jobs:
       - name: Say why it did not stay open
         if: failure()
         run: |
+          set +e
+          ID=io.github.anaselfadili.lid-shortcuts
+          note() { cat "$2"; echo "::error title=$1::$(tail -c 3500 "$2" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; }
           {
-            sw_vers -productVersion; uname -m
+            cat steps.txt
+            echo "settings after opening it: $(defaults read $ID 2>&1 | tr '\n' ' ')"
+            echo "running now:"; ps -axo pid,etime,comm | grep -i '[l]idshortcuts'
+          } > opened.txt 2>&1
+          sudo log show --last 2m --info --style compact --predicate 'process == "LidShortcuts" OR eventMessage CONTAINS "LidShortcuts" OR eventMessage CONTAINS "lid-shortcuts"' 2>&1 \
+            | grep -iE 'started|error|exit|terminat|kill|denied|fail|crash|quit|exception|assert' | cut -c12-300 | tail -30 > log.txt
+          {
+            defaults delete $ID
             "Lid Shortcuts.app/Contents/MacOS/LidShortcuts" > direct.txt 2>&1 & pid=$!
             sleep 10
-            if kill -0 $pid 2>/dev/null; then echo "started directly: stays open"; kill $pid; else code=0; wait $pid || code=$?; echo "started directly: ended with code $code"; fi
-            head -c 800 direct.txt
-            report=$(ls -t ~/Library/Logs/DiagnosticReports/LidShortcuts* 2>/dev/null | head -1)
-            echo "crash report: ${report:-none}"
-            [ -z "$report" ] || tail -n +2 "$report" | python3 -c '
-          import json, sys
-          r = json.load(sys.stdin)
-          print(r.get("exception"), r.get("termination"), r.get("asi"))
-          for f in r["threads"][r.get("faultingThread", 0)]["frames"][:14]:
-              print(r["usedImages"][f["imageIndex"]].get("name"), f.get("symbol"), f.get("sourceLine", ""))'
-          } > why.txt 2>&1 || true
-          cat why.txt
-          echo "::error title=Why it did not stay open::$(head -c 3500 why.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            if kill -0 $pid; then echo "started directly as a first run: stays open"; kill $pid; else wait $pid; echo "started directly as a first run: ended with code $?"; fi
+            head -c 1500 direct.txt
+            echo "crash reports:"; ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head -12
+          } > first-run.txt 2>&1
+          note "Opened the normal way" opened.txt
+          note "System log" log.txt
+          note "First run" first-run.txt
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
